@@ -1,0 +1,1879 @@
+<!DOCTYPE html>
+<html lang="ja" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GIFフレーム抽出＆画像編集スタジオ</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans JP -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <!-- FontAwesome for crisp UI icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <!-- JSZip for batch downloading frames -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <!-- gifuct-js (UMD build) for accurate client-side GIF binary frame parsing -->
+  <script src="https://unpkg.com/gifuct-js@2.1.2/dist/gifuct-js.min.js"></script>
+  <!-- gif.js for encoding edited frames back into an animated GIF -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gif.js/0.2.0/gif.js"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', '"Noto Sans JP"', 'sans-serif'],
+          },
+          colors: {
+            studio: {
+              bg: '#121316',
+              panel: '#1a1c20',
+              surface: '#23262d',
+              border: '#2e323b',
+              accent: '#6366f1',
+              accentHover: '#4f46e5',
+              text: '#f3f4f6',
+              muted: '#9ca3af'
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* カスタムスクロールバー */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #121316;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #2e323b;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #4b5563;
+    }
+
+    /* 透明背景用のチェッカーボードパターン */
+    .checkerboard {
+      background-color: #1e2025;
+      background-image: 
+        linear-gradient(45deg, #282b32 25%, transparent 25%), 
+        linear-gradient(-45deg, #282b32 25%, transparent 25%), 
+        linear-gradient(45deg, transparent 75%, #282b32 75%), 
+        linear-gradient(-45deg, transparent 75%, #282b32 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+    }
+
+    /* レンジスライダーのカスタムスタイル */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 5px;
+      border-radius: 999px;
+      background: #2e323b;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #6366f1;
+      margin-top: -4.5px;
+      box-shadow: 0 0 0 2px #1a1c20;
+      transition: transform 0.1s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+      background: #818cf8;
+    }
+  </style>
+</head>
+<body class="bg-studio-bg text-studio-text font-sans antialiased h-screen flex flex-col overflow-hidden select-none">
+
+  <!-- トップヘッダーバー -->
+  <header class="h-14 bg-studio-panel border-b border-studio-border px-4 flex items-center justify-between shrink-0 z-20">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+        <i class="fa-solid fa-film text-white text-sm"></i>
+      </div>
+      <div>
+        <h1 class="text-sm sm:text-base font-bold tracking-tight text-white leading-none">GIFフレーム抽出＆画像編集スタジオ</h1>
+        <p class="text-[11px] text-studio-muted hidden sm:block mt-0.5">ブラウザ完結・高速フレーム分解＆レタッチ</p>
+      </div>
+    </div>
+
+    <!-- 中央：元に戻す / やり直し / リセット -->
+    <div class="flex items-center gap-1.5 bg-studio-surface p-1 rounded-lg border border-studio-border">
+      <button id="btnUndo" disabled title="元に戻す (Ctrl+Z)" class="px-2.5 py-1.5 rounded text-xs font-medium text-studio-muted hover:text-white hover:bg-studio-border/60 disabled:opacity-35 disabled:pointer-events-none transition">
+        <i class="fa-solid fa-rotate-left"></i>
+      </button>
+      <button id="btnRedo" disabled title="やり直す (Ctrl+Y)" class="px-2.5 py-1.5 rounded text-xs font-medium text-studio-muted hover:text-white hover:bg-studio-border/60 disabled:opacity-35 disabled:pointer-events-none transition">
+        <i class="fa-solid fa-rotate-right"></i>
+      </button>
+      <div class="w-px h-4 bg-studio-border mx-0.5"></div>
+      <button id="btnReset" disabled title="このフレームを初期状態に戻す" class="px-2.5 py-1.5 rounded text-xs font-medium text-studio-muted hover:text-rose-400 hover:bg-studio-border/60 disabled:opacity-35 disabled:pointer-events-none transition flex items-center gap-1">
+        <i class="fa-solid fa-arrow-rotate-left"></i>
+        <span class="hidden md:inline">初期化</span>
+      </button>
+    </div>
+
+    <!-- 右側：ファイル読み込み & サンプル生成 -->
+    <div class="flex items-center gap-2">
+      <button id="btnGenerateSample" class="px-3 py-1.5 rounded-lg bg-studio-surface hover:bg-studio-border border border-studio-border text-xs font-medium text-indigo-300 transition flex items-center gap-1.5 shadow-sm">
+        <i class="fa-solid fa-wand-magic-sparkles"></i>
+        <span class="hidden sm:inline">サンプルGIF生成</span>
+        <span class="sm:hidden">サンプル</span>
+      </button>
+      <label for="fileInput" class="cursor-pointer px-3.5 py-1.5 rounded-lg bg-studio-accent hover:bg-studio-accentHover text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-md shadow-indigo-500/20">
+        <i class="fa-solid fa-folder-open"></i>
+        <span>ファイルを開く</span>
+      </label>
+      <input type="file" id="fileInput" accept="image/gif,image/png,image/jpeg,image/webp" class="hidden">
+    </div>
+  </header>
+
+  <!-- メインワークスペース (3ペイン構成) -->
+  <div class="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
+
+    <!-- 左ペイン：GIFプレビュープレーヤー ＆ 抽出フレーム一覧 -->
+    <aside class="w-full lg:w-72 xl:w-80 bg-studio-panel border-b lg:border-b-0 lg:border-r border-studio-border flex flex-col shrink-0 z-10 max-h-[38vh] lg:max-h-none">
+      
+      <!-- GIFアニメーションプレビューセクション -->
+      <div id="gifPlayerSection" class="p-3 border-b border-studio-border bg-studio-surface/40 hidden">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-semibold text-studio-muted flex items-center gap-1.5">
+            <i class="fa-solid fa-play-circle text-indigo-400"></i> GIFプレビュー再生
+          </span>
+          <span id="playerFrameIndicator" class="text-[11px] font-mono bg-studio-bg px-2 py-0.5 rounded text-studio-muted">0 / 0</span>
+        </div>
+        
+        <div class="flex items-center gap-3">
+          <!-- ミニプレビューキャンバス -->
+          <div class="w-16 h-16 rounded-lg checkerboard border border-studio-border overflow-hidden flex items-center justify-center shrink-0 relative">
+            <canvas id="previewCanvas" class="max-w-full max-h-full object-contain"></canvas>
+          </div>
+          
+          <!-- 再生コントロール -->
+          <div class="flex-1 flex flex-col gap-2">
+            <div class="flex items-center gap-1.5">
+              <button id="btnPlayPause" class="w-8 h-8 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center text-xs transition shadow">
+                <i class="fa-solid fa-pause"></i>
+              </button>
+              <button id="btnPrevFrame" class="w-7 h-8 rounded-lg bg-studio-surface hover:bg-studio-border text-studio-text flex items-center justify-center text-xs transition">
+                <i class="fa-solid fa-backward-step"></i>
+              </button>
+              <button id="btnNextFrame" class="w-7 h-8 rounded-lg bg-studio-surface hover:bg-studio-border text-studio-text flex items-center justify-center text-xs transition">
+                <i class="fa-solid fa-forward-step"></i>
+              </button>
+              <select id="playbackSpeed" title="再生速度" class="ml-auto bg-studio-bg border border-studio-border rounded-lg text-[11px] px-2 py-1.5 text-studio-text focus:outline-none focus:border-indigo-500">
+                <option value="0.25">0.25x</option>
+                <option value="0.5">0.5x</option>
+                <option value="1" selected>1.0x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2">2.0x</option>
+              </select>
+            </div>
+            <!-- フレームスクラバー -->
+            <input type="range" id="frameScrubber" min="0" max="0" value="0" class="w-full">
+          </div>
+        </div>
+      </div>
+
+      <!-- フレーム一覧ヘッダー -->
+      <div class="px-3 py-2.5 border-b border-studio-border flex items-center justify-between bg-studio-panel">
+        <div class="flex items-center gap-2">
+          <span class="text-xs font-bold text-white">抽出フレーム一覧</span>
+          <span id="frameCountBadge" class="text-[11px] font-mono bg-indigo-500/20 text-indigo-300 px-2 py-0.5 rounded-full">0枚</span>
+        </div>
+        <button id="btnDownloadZip" disabled class="text-[11px] font-medium px-2.5 py-1 rounded-md bg-studio-surface hover:bg-studio-border text-emerald-400 border border-studio-border disabled:opacity-40 disabled:pointer-events-none transition flex items-center gap-1">
+          <i class="fa-solid fa-file-zipper"></i>
+          <span>一括ZIP</span>
+        </button>
+      </div>
+
+      <!-- フレームリスト（PCは縦スクロールグリッド、スマホは横スクロールフィルムストリップ） -->
+      <div id="frameListContainer" class="flex-1 overflow-x-auto lg:overflow-x-hidden lg:overflow-y-auto p-2.5 flex lg:grid lg:grid-cols-2 gap-2.5 items-start content-start">
+        <!-- 空状態のプレースホルダー -->
+        <div id="emptyFramePlaceholder" class="col-span-2 w-full py-6 lg:py-12 flex flex-col items-center justify-center text-center text-studio-muted px-4">
+          <i class="fa-regular fa-images text-2xl mb-2 opacity-40"></i>
+          <p class="text-xs">GIFまたは画像を読み込むと<br>ここにフレームが表示されます</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 中央ペイン：インタラクティブ画像編集キャンバス -->
+    <main id="dropZone" class="flex-1 bg-studio-bg relative flex flex-col overflow-hidden">
+      
+      <!-- ドラッグ＆ドロップ オーバーレイ -->
+      <div id="dragOverlay" class="absolute inset-3 rounded-2xl border-2 border-dashed border-indigo-500 bg-indigo-950/80 backdrop-blur-sm z-50 hidden flex-col items-center justify-center text-center p-6 pointer-events-none">
+        <div class="w-16 h-16 rounded-full bg-indigo-500/20 flex items-center justify-center mb-3 animate-bounce">
+          <i class="fa-solid fa-cloud-arrow-up text-3xl text-indigo-400"></i>
+        </div>
+        <p class="text-lg font-bold text-white">ここにファイルをドロップして読み込み</p>
+        <p class="text-xs text-indigo-200 mt-1">GIFアニメーション（全フレーム自動抽出）、PNG、JPEG、WebPに対応</p>
+      </div>
+
+      <!-- 上部フローティングツールバー（ズーム＆情報表示） -->
+      <div class="h-11 px-4 border-b border-studio-border/60 bg-studio-panel/60 backdrop-blur flex items-center justify-between text-xs shrink-0 z-10">
+        <div class="flex items-center gap-3 text-studio-muted">
+          <span id="activeFrameInfo" class="font-medium text-white">フレーム未選択</span>
+          <span id="canvasResolution" class="font-mono text-[11px] bg-studio-surface px-2 py-0.5 rounded border border-studio-border hidden sm:inline-block">0 × 0 px</span>
+        </div>
+
+        <!-- ズームコントロール -->
+        <div class="flex items-center gap-1.5">
+          <button id="btnZoomOut" title="縮小" class="w-7 h-7 rounded bg-studio-surface hover:bg-studio-border text-studio-text flex items-center justify-center transition">
+            <i class="fa-solid fa-minus text-[10px]"></i>
+          </button>
+          <span id="zoomLevelText" class="w-12 text-center font-mono text-[11px] text-studio-text">100%</span>
+          <button id="btnZoomIn" title="拡大" class="w-7 h-7 rounded bg-studio-surface hover:bg-studio-border text-studio-text flex items-center justify-center transition">
+            <i class="fa-solid fa-plus text-[10px]"></i>
+          </button>
+          <button id="btnZoomFit" title="画面に合わせる" class="px-2 h-7 rounded bg-studio-surface hover:bg-studio-border text-[11px] text-studio-muted hover:text-white transition ml-1">
+            フィット
+          </button>
+        </div>
+      </div>
+
+      <!-- キャンバスビューポート -->
+      <div id="canvasViewport" class="flex-1 overflow-auto flex items-center justify-center p-6 relative">
+        
+        <!-- 初期ウェルカム画面 -->
+        <div id="welcomeScreen" class="max-w-md w-full bg-studio-panel border border-studio-border rounded-2xl p-6 sm:p-8 text-center shadow-2xl">
+          <div class="w-16 h-16 rounded-2xl bg-gradient-to-tr from-indigo-600 to-purple-500 mx-auto flex items-center justify-center mb-4 shadow-lg shadow-indigo-500/30">
+            <i class="fa-solid fa-photo-film text-2xl text-white"></i>
+          </div>
+          <h2 class="text-lg font-bold text-white mb-2">GIFのフレーム抽出＆高度な画像編集</h2>
+          <p class="text-xs text-studio-muted leading-relaxed mb-6">
+            アニメーションGIFをドラッグ＆ドロップするだけで、すべてのコマを瞬時に分解・抽出します。抽出したコマはフィルター加工・切り抜き・ペン描画・文字入れしてPNG/JPEGや再GIFとして書き出せます。
+          </p>
+          <div class="flex flex-col sm:flex-row gap-2.5 justify-center">
+            <label for="fileInput" class="cursor-pointer px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/25">
+              <i class="fa-solid fa-upload"></i>
+              <span>GIF / 画像を選択</span>
+            </label>
+            <button id="btnWelcomeSample" class="px-4 py-2.5 rounded-xl bg-studio-surface hover:bg-studio-border text-indigo-300 border border-studio-border text-xs font-semibold transition flex items-center justify-center gap-2">
+              <i class="fa-solid fa-sparkles"></i>
+              <span>サンプルGIFで試す</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- メイン編集キャンバスラッパー -->
+        <div id="canvasWrapper" class="relative shadow-2xl checkerboard hidden transition-transform duration-75 origin-center" style="box-shadow: 0 20px 50px rgba(0,0,0,0.6);">
+          <canvas id="editorCanvas" class="block cursor-crosshair touch-none"></canvas>
+          <!-- クロップ選択オーバーレイUI -->
+          <div id="cropOverlay" class="absolute inset-0 bg-black/55 hidden">
+            <div id="cropBox" class="absolute border-2 border-indigo-400 shadow-[0_0_0_9999px_rgba(0,0,0,0.55)] cursor-move">
+              <!-- グリッド線 -->
+              <div class="w-full h-full grid grid-cols-3 grid-rows-3 pointer-events-none">
+                <div class="border-r border-b border-white/30"></div>
+                <div class="border-r border-b border-white/30"></div>
+                <div class="border-b border-white/30"></div>
+                <div class="border-r border-b border-white/30"></div>
+                <div class="border-r border-b border-white/30"></div>
+                <div class="border-b border-white/30"></div>
+                <div class="border-r border-white/30"></div>
+                <div class="border-r border-white/30"></div>
+                <div></div>
+              </div>
+              <!-- リサイズハンドル -->
+              <div data-handle="nw" class="crop-handle absolute -top-2 -left-2 w-4 h-4 bg-white border-2 border-indigo-600 rounded-full cursor-nwse-resize"></div>
+              <div data-handle="ne" class="crop-handle absolute -top-2 -right-2 w-4 h-4 bg-white border-2 border-indigo-600 rounded-full cursor-nesw-resize"></div>
+              <div data-handle="sw" class="crop-handle absolute -bottom-2 -left-2 w-4 h-4 bg-white border-2 border-indigo-600 rounded-full cursor-nesw-resize"></div>
+              <div data-handle="se" class="crop-handle absolute -bottom-2 -right-2 w-4 h-4 bg-white border-2 border-indigo-600 rounded-full cursor-nwse-resize"></div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </main>
+
+    <!-- 右ペイン：編集インスペクター＆書き出しパネル -->
+    <aside class="w-full lg:w-80 xl:w-88 bg-studio-panel border-t lg:border-t-0 lg:border-l border-studio-border flex flex-col shrink-0 z-10 max-h-[42vh] lg:max-h-none">
+      
+      <!-- ツール切り替えタブ -->
+      <div class="grid grid-cols-4 border-b border-studio-border bg-studio-surface/50 shrink-0">
+        <button data-tab="adjust" class="tab-btn active py-2.5 text-[11px] font-semibold flex flex-col items-center gap-1 text-indigo-400 border-b-2 border-indigo-500 transition">
+          <i class="fa-solid fa-sliders text-sm"></i>
+          <span>色調・効果</span>
+        </button>
+        <button data-tab="transform" class="tab-btn py-2.5 text-[11px] font-semibold flex flex-col items-center gap-1 text-studio-muted hover:text-white border-b-2 border-transparent transition">
+          <i class="fa-solid fa-crop-simple text-sm"></i>
+          <span>変形・切抜</span>
+        </button>
+        <button data-tab="draw" class="tab-btn py-2.5 text-[11px] font-semibold flex flex-col items-center gap-1 text-studio-muted hover:text-white border-b-2 border-transparent transition">
+          <i class="fa-solid fa-paintbrush text-sm"></i>
+          <span>描画・文字</span>
+        </button>
+        <button data-tab="export" class="tab-btn py-2.5 text-[11px] font-semibold flex flex-col items-center gap-1 text-studio-muted hover:text-white border-b-2 border-transparent transition">
+          <i class="fa-solid fa-file-export text-sm"></i>
+          <span>保存・書出</span>
+        </button>
+      </div>
+
+      <!-- タブコンテンツエリア -->
+      <div id="inspectorBody" class="flex-1 overflow-y-auto p-4 space-y-5 relative">
+        
+        <!-- 未読み込み時の操作ロックオーバーレイ -->
+        <div id="inspectorLock" class="absolute inset-0 bg-studio-panel/80 backdrop-blur-[1px] z-20 flex items-center justify-center p-6 text-center">
+          <p class="text-xs text-studio-muted">画像またはGIFを読み込むと<br>編集ツールが有効になります</p>
+        </div>
+
+        <!-- 1. 色調補正・フィルタータブ -->
+        <div id="tab-adjust" class="tab-content space-y-5">
+          <!-- プリセットフィルター -->
+          <div>
+            <label class="block text-xs font-bold text-white mb-2">ワンクリック・フィルター</label>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button data-preset="none" class="preset-btn px-2 py-1.5 rounded-lg bg-indigo-600/20 border border-indigo-500 text-indigo-300 text-[11px] font-medium transition">オリジナル</button>
+              <button data-preset="vivid" class="preset-btn px-2 py-1.5 rounded-lg bg-studio-surface hover:bg-studio-border border border-studio-border text-studio-text text-[11px] font-medium transition">鮮やか</button>
+              <button data-preset="retro" class="preset-btn px-2 py-1.5 rounded-lg bg-studio-surface hover:bg-studio-border border border-studio-border text-studio-text text-[11px] font-medium transition">レトロ</button>
+              <button data-preset="noir" class="preset-btn px-2 py-1.5 rounded-lg bg-studio-surface hover:bg-studio-border border border-studio-border text-studio-text text-[11px] font-medium transition">モノクロ</button>
+              <button data-preset="warm" class="preset-btn px-2 py-1.5 rounded-lg bg-studio-surface hover:bg-studio-border border border-studio-border text-studio-text text-[11px] font-medium transition">ウォーム</button>
+              <button data-preset="cool" class="preset-btn px-2 py-1.5 rounded-lg bg-studio-surface hover:bg-studio-border border border-studio-border text-studio-text text-[11px] font-medium transition">クール</button>
+            </div>
+          </div>
+
+          <hr class="border-studio-border">
+
+          <!-- 詳細スライダー -->
+          <div class="space-y-3.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-white">詳細パラメータ調整</span>
+              <button id="btnResetFilters" class="text-[11px] text-indigo-400 hover:underline">数値リセット</button>
+            </div>
+
+            <!-- 明るさ -->
+            <div class="space-y-1">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-studio-muted">明るさ (Brightness)</span>
+                <span id="val-brightness" class="font-mono text-white">100%</span>
+              </div>
+              <input type="range" id="slider-brightness" min="0" max="200" value="100" class="w-full filter-slider">
+            </div>
+
+            <!-- コントラスト -->
+            <div class="space-y-1">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-studio-muted">コントラスト (Contrast)</span>
+                <span id="val-contrast" class="font-mono text-white">100%</span>
+              </div>
+              <input type="range" id="slider-contrast" min="0" max="200" value="100" class="w-full filter-slider">
+            </div>
+
+            <!-- 彩度 -->
+            <div class="space-y-1">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-studio-muted">彩度 (Saturation)</span>
+                <span id="val-saturate" class="font-mono text-white">100%</span>
+              </div>
+              <input type="range" id="slider-saturate" min="0" max="200" value="100" class="w-full filter-slider">
+            </div>
+
+            <!-- ぼかし -->
+            <div class="space-y-1">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-studio-muted">ぼかし (Blur)</span>
+                <span id="val-blur" class="font-mono text-white">0px</span>
+              </div>
+              <input type="range" id="slider-blur" min="0" max="20" step="0.5" value="0" class="w-full filter-slider">
+            </div>
+
+            <!-- セピア -->
+            <div class="space-y-1">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-studio-muted">セピア (Sepia)</span>
+                <span id="val-sepia" class="font-mono text-white">0%</span>
+              </div>
+              <input type="range" id="slider-sepia" min="0" max="100" value="0" class="w-full filter-slider">
+            </div>
+
+            <!-- 階調反転 -->
+            <div class="space-y-1">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-studio-muted">ネガポジ反転 (Invert)</span>
+                <span id="val-invert" class="font-mono text-white">0%</span>
+              </div>
+              <input type="range" id="slider-invert" min="0" max="100" value="0" class="w-full filter-slider">
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. 変形・トリミングタブ -->
+        <div id="tab-transform" class="tab-content hidden space-y-5">
+          <!-- 回転・反転 -->
+          <div>
+            <label class="block text-xs font-bold text-white mb-2.5">回転・反転</label>
+            <div class="grid grid-cols-4 gap-2">
+              <button id="btnRotateLeft" title="左に90°回転" class="py-2 rounded-lg bg-studio-surface hover:bg-studio-border border border-studio-border text-xs flex flex-col items-center gap-1 transition">
+                <i class="fa-solid fa-rotate-left text-indigo-400"></i>
+                <span class="text-[10px]">-90°</span>
+              </button>
+              <button id="btnRotateRight" title="右に90°回転" class="py-2 rounded-lg bg-studio-surface hover:bg-studio-border border border-studio-border text-xs flex flex-col items-center gap-1 transition">
+                <i class="fa-solid fa-rotate-right text-indigo-400"></i>
+                <span class="text-[10px]">+90°</span>
+              </button>
+              <button id="btnFlipH" title="左右反転" class="py-2 rounded-lg bg-studio-surface hover:bg-studio-border border border-studio-border text-xs flex flex-col items-center gap-1 transition">
+                <i class="fa-solid fa-left-right text-emerald-400"></i>
+                <span class="text-[10px]">左右反転</span>
+              </button>
+              <button id="btnFlipV" title="上下反転" class="py-2 rounded-lg bg-studio-surface hover:bg-studio-border border border-studio-border text-xs flex flex-col items-center gap-1 transition">
+                <i class="fa-solid fa-up-down text-emerald-400"></i>
+                <span class="text-[10px]">上下反転</span>
+              </button>
+            </div>
+          </div>
+
+          <hr class="border-studio-border">
+
+          <!-- トリミング（切り抜き） -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-bold text-white">トリミング (切り抜き)</label>
+              <button id="btnToggleCrop" class="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-medium transition">
+                範囲選択を開始
+              </button>
+            </div>
+
+            <div id="cropControlsPanel" class="hidden space-y-3 bg-studio-surface/60 p-3 rounded-xl border border-studio-border">
+              <div>
+                <span class="block text-[11px] text-studio-muted mb-1.5">アスペクト比固定</span>
+                <div class="grid grid-cols-4 gap-1.5">
+                  <button data-aspect="free" class="aspect-btn py-1 rounded bg-indigo-600 text-white text-[11px] font-medium">自由</button>
+                  <button data-aspect="1" class="aspect-btn py-1 rounded bg-studio-bg hover:bg-studio-border text-studio-text text-[11px]">1:1</button>
+                  <button data-aspect="1.7777" class="aspect-btn py-1 rounded bg-studio-bg hover:bg-studio-border text-studio-text text-[11px]">16:9</button>
+                  <button data-aspect="1.3333" class="aspect-btn py-1 rounded bg-studio-bg hover:bg-studio-border text-studio-text text-[11px]">4:3</button>
+                </div>
+              </div>
+              <div class="flex gap-2 pt-1">
+                <button id="btnApplyCrop" class="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
+                  切り抜きを確定
+                </button>
+                <button id="btnCancelCrop" class="px-3 py-1.5 rounded-lg bg-studio-bg hover:bg-studio-border text-studio-muted text-xs transition">
+                  キャンセル
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. 描画・テキスト挿入タブ -->
+        <div id="tab-draw" class="tab-content hidden space-y-5">
+          <!-- モード切替 -->
+          <div class="grid grid-cols-2 gap-2 bg-studio-surface p-1 rounded-xl border border-studio-border">
+            <button id="modeBrushBtn" class="py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5">
+              <i class="fa-solid fa-pen"></i> フリーハンド描画
+            </button>
+            <button id="modeTextBtn" class="py-1.5 rounded-lg text-studio-muted hover:text-white text-xs font-semibold transition flex items-center justify-center gap-1.5">
+              <i class="fa-solid fa-font"></i> テキスト追加
+            </button>
+          </div>
+
+          <!-- ブラシ設定パネル -->
+          <div id="brushSettingsPanel" class="space-y-3.5">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-bold text-white">ブラシ設定</label>
+              <label class="inline-flex items-center gap-1.5 text-xs text-indigo-300 cursor-pointer">
+                <input type="checkbox" id="chkEnableBrush" class="rounded bg-studio-bg border-studio-border text-indigo-600 focus:ring-0">
+                <span>描画モードON</span>
+              </label>
+            </div>
+
+            <div class="flex items-center gap-3">
+              <div class="flex-1">
+                <span class="block text-[11px] text-studio-muted mb-1">ペンの色</span>
+                <div class="flex items-center gap-2">
+                  <input type="color" id="brushColor" value="#ef4444" class="w-8 h-8 rounded cursor-pointer bg-transparent border-0">
+                  <div class="flex gap-1">
+                    <button data-color="#ef4444" class="quick-color w-5 h-5 rounded-full bg-red-500 border border-white/20"></button>
+                    <button data-color="#3b82f6" class="quick-color w-5 h-5 rounded-full bg-blue-500 border border-white/20"></button>
+                    <button data-color="#10b981" class="quick-color w-5 h-5 rounded-full bg-emerald-500 border border-white/20"></button>
+                    <button data-color="#f59e0b" class="quick-color w-5 h-5 rounded-full bg-amber-500 border border-white/20"></button>
+                    <button data-color="#ffffff" class="quick-color w-5 h-5 rounded-full bg-white border border-white/20"></button>
+                    <button data-color="#000000" class="quick-color w-5 h-5 rounded-full bg-black border border-white/40"></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-studio-muted">ブラシの太さ</span>
+                <span id="val-brushSize" class="font-mono text-white">6px</span>
+              </div>
+              <input type="range" id="brushSize" min="1" max="50" value="6" class="w-full">
+            </div>
+          </div>
+
+          <!-- テキスト挿入パネル -->
+          <div id="textSettingsPanel" class="hidden space-y-3.5">
+            <label class="block text-xs font-bold text-white">テキストスタンプ追加</label>
+            <div>
+              <input type="text" id="textInputContent" placeholder="ここに入力（例：ナイス！）" value="Sample Text" class="w-full bg-studio-bg border border-studio-border rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <span class="block text-[11px] text-studio-muted mb-1">文字色</span>
+                <input type="color" id="textColor" value="#ffffff" class="w-full h-8 rounded cursor-pointer bg-studio-bg border border-studio-border">
+              </div>
+              <div>
+                <span class="block text-[11px] text-studio-muted mb-1">縁取り色</span>
+                <input type="color" id="textStrokeColor" value="#000000" class="w-full h-8 rounded cursor-pointer bg-studio-bg border border-studio-border">
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-studio-muted">文字サイズ</span>
+                <span id="val-textSize" class="font-mono text-white">32px</span>
+              </div>
+              <input type="range" id="textSize" min="12" max="120" value="32" class="w-full">
+            </div>
+
+            <p class="text-[11px] text-studio-muted bg-studio-surface/70 p-2 rounded-lg">
+              <i class="fa-solid fa-circle-info text-indigo-400 mr-1"></i>
+              下のボタンを押すとキャンバス中央に配置されます（配置位置はX/Yスライダーでも微調整可能）。
+            </p>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <span class="text-[10px] text-studio-muted">横位置 (X%)</span>
+                <input type="range" id="textPosX" min="5" max="95" value="50" class="w-full">
+              </div>
+              <div>
+                <span class="text-[10px] text-studio-muted">縦位置 (Y%)</span>
+                <input type="range" id="textPosY" min="5" max="95" value="50" class="w-full">
+              </div>
+            </div>
+
+            <button id="btnStampText" class="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition shadow">
+              <i class="fa-solid fa-plus mr-1"></i> テキストを焼き付ける
+            </button>
+          </div>
+        </div>
+
+        <!-- 4. 保存・書き出しタブ -->
+        <div id="tab-export" class="tab-content hidden space-y-5">
+          
+          <!-- 単体フレーム書き出し -->
+          <div class="bg-studio-surface/50 p-3.5 rounded-xl border border-studio-border space-y-3">
+            <h3 class="text-xs font-bold text-white flex items-center gap-1.5">
+              <i class="fa-regular fa-image text-indigo-400"></i> 現在のフレームを画像保存
+            </h3>
+            
+            <div>
+              <span class="block text-[11px] text-studio-muted mb-1">ファイル形式</span>
+              <select id="exportFormat" class="w-full bg-studio-bg border border-studio-border rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500">
+                <option value="image/png">PNG（透過維持・高画質）</option>
+                <option value="image/jpeg">JPEG（軽量・写真向け）</option>
+                <option value="image/webp">WebP（高圧縮・次世代形式）</option>
+              </select>
+            </div>
+
+            <div id="qualitySliderContainer" class="hidden space-y-1">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-studio-muted">画質 (Quality)</span>
+                <span id="val-exportQuality" class="font-mono text-white">90%</span>
+              </div>
+              <input type="range" id="exportQuality" min="10" max="100" value="90" class="w-full">
+            </div>
+
+            <button id="btnExportSingle" class="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20">
+              <i class="fa-solid fa-download"></i>
+              <span>このフレームをダウンロード</span>
+            </button>
+          </div>
+
+          <!-- アニメーションGIF再エンコード書き出し -->
+          <div id="gifReexportSection" class="bg-studio-surface/50 p-3.5 rounded-xl border border-studio-border space-y-3">
+            <h3 class="text-xs font-bold text-white flex items-center gap-1.5">
+              <i class="fa-solid fa-film text-purple-400"></i> GIFアニメーションとして再書き出し
+            </h3>
+            <p class="text-[11px] text-studio-muted leading-relaxed">
+              現在の色調フィルター（明るさ・コントラスト・レトロ等）や回転設定を<strong>全フレームに一括適用</strong>し、新しいGIFファイルとして生成します。
+            </p>
+            <button id="btnExportGif" class="w-full py-2.5 rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-semibold transition flex items-center justify-center gap-2 shadow-lg">
+              <i class="fa-solid fa-wand-magic-sparkles"></i>
+              <span>編集内容を全コマに適用してGIF出力</span>
+            </button>
+          </div>
+
+        </div>
+
+      </div>
+    </aside>
+
+  </div>
+
+  <!-- トースト通知メッセージボックス (alert()の代替) -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- 処理中モーダルオーバーレイ -->
+  <div id="loadingModal" class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="bg-studio-panel border border-studio-border rounded-2xl p-6 max-w-xs w-full text-center shadow-2xl">
+      <div class="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
+      <p id="loadingTitle" class="text-sm font-bold text-white">処理中...</p>
+      <p id="loadingSubtitle" class="text-xs text-studio-muted mt-1">しばらくお待ちください</p>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * GIFフレーム抽出＆画像編集スタジオ - メインアプリケーションロジック
+     * すべてのGIFパース、フレーム合成、画像加工、GIF再エンコードをブラウザ内で完結させます。
+     */
+
+    // ==========================================
+    // 1. アプリケーション状態管理
+    // ==========================================
+    const state = {
+      frames: [],            // { index, canvas (元画像), editedCanvas (編集後), delay (ms), width, height }
+      currentFrameIndex: -1, // 現在編集中のフレームインデックス
+      isGif: false,          // 読み込んだファイルが複数フレームGIFかどうか
+      
+      // GIFプレーヤー状態
+      isPlaying: false,
+      playerIndex: 0,
+      playbackSpeed: 1.0,
+      playerTimer: null,
+
+      // 現在のフレームに対する編集パラメータ
+      filters: {
+        brightness: 100,
+        contrast: 100,
+        saturate: 100,
+        blur: 0,
+        sepia: 0,
+        invert: 0
+      },
+      
+      // Undo / Redo 履歴スタック（現在のフレームのImageDataベース）
+      history: [],
+      historyStep: -1,
+
+      // ビューポートズーム
+      zoom: 1.0,
+
+      // 描画・テキストモード
+      brushEnabled: false,
+      isDrawing: false,
+      lastX: 0,
+      lastY: 0,
+
+      // クロップ（切り抜き）状態
+      isCropping: false,
+      cropAspect: null, // null = free, number = width/height
+      cropRect: { x: 20, y: 20, w: 100, h: 100 }
+    };
+
+    // DOM要素のキャッシュ
+    const dom = {
+      fileInput: document.getElementById('fileInput'),
+      dropZone: document.getElementById('dropZone'),
+      dragOverlay: document.getElementById('dragOverlay'),
+      welcomeScreen: document.getElementById('welcomeScreen'),
+      canvasWrapper: document.getElementById('canvasWrapper'),
+      editorCanvas: document.getElementById('editorCanvas'),
+      previewCanvas: document.getElementById('previewCanvas'),
+      gifPlayerSection: document.getElementById('gifPlayerSection'),
+      frameListContainer: document.getElementById('frameListContainer'),
+      emptyFramePlaceholder: document.getElementById('emptyFramePlaceholder'),
+      frameCountBadge: document.getElementById('frameCountBadge'),
+      activeFrameInfo: document.getElementById('activeFrameInfo'),
+      canvasResolution: document.getElementById('canvasResolution'),
+      inspectorLock: document.getElementById('inspectorLock'),
+      btnDownloadZip: document.getElementById('btnDownloadZip'),
+      btnUndo: document.getElementById('btnUndo'),
+      btnRedo: document.getElementById('btnRedo'),
+      btnReset: document.getElementById('btnReset'),
+      zoomLevelText: document.getElementById('zoomLevelText'),
+      cropOverlay: document.getElementById('cropOverlay'),
+      cropBox: document.getElementById('cropBox')
+    };
+
+    const editorCtx = dom.editorCanvas.getContext('2d', { willReadFrequently: true });
+    const previewCtx = dom.previewCanvas.getContext('2d');
+
+    // ==========================================
+    // 2. ユーティリティ（通知トースト・ローディング）
+    // ==========================================
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+      const colors = {
+        info: 'bg-studio-panel border-indigo-500/50 text-white',
+        success: 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200',
+        error: 'bg-rose-950/90 border-rose-500/50 text-rose-200'
+      };
+      const icons = {
+        info: 'fa-circle-info text-indigo-400',
+        success: 'fa-circle-check text-emerald-400',
+        error: 'fa-circle-exclamation text-rose-400'
+      };
+
+      toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-xl text-xs font-medium transition-all duration-300 translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+      toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.info} text-sm"></i><span>${message}</span>`;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+      }, 3200);
+    }
+
+    function setLoading(visible, title = '処理中...', subtitle = 'しばらくお待ちください') {
+      const modal = document.getElementById('loadingModal');
+      document.getElementById('loadingTitle').textContent = title;
+      document.getElementById('loadingSubtitle').textContent = subtitle;
+      if (visible) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      } else {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+    }
+
+    // ==========================================
+    // 3. GIFフレーム抽出エンジン (gifuct-js + Disposal処理)
+    // ==========================================
+    async function handleFileUpload(file) {
+      if (!file) return;
+      stopGifPlayer();
+
+      const isGifFile = file.type === 'image/gif' || file.name.toLowerCase().endsWith('.gif');
+      setLoading(true, isGifFile ? 'GIFフレームを解析・抽出中...' : '画像を読み込み中...', file.name);
+
+      try {
+        if (isGifFile) {
+          const arrayBuffer = await file.arrayBuffer();
+          await extractFramesFromGifBuffer(arrayBuffer);
+        } else {
+          await loadSingleImageFile(file);
+        }
+      } catch (err) {
+        console.error(err);
+        showToast('ファイルの読み込みに失敗しました: ' + err.message, 'error');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    /**
+     * gifuct-jsを使用してGIFバイナリを解析し、Disposal Method（残像処理）を考慮した完全な各フレームを描画・抽出
+     */
+    async function extractFramesFromGifBuffer(arrayBuffer) {
+      // gifuct-js UMDのグローバル参照確認
+      const gifuct = window.gifuct || window;
+      if (!gifuct.parseGIF || !gifuct.decompressFrames) {
+        throw new Error('GIFパーサーライブラリの初期化に失敗しました');
+      }
+
+      const parsedGif = gifuct.parseGIF(arrayBuffer);
+      const rawFrames = gifuct.decompressFrames(parsedGif, true);
+
+      if (!rawFrames || rawFrames.length === 0) {
+        throw new Error('有効なGIFフレームが見つかりませんでした');
+      }
+
+      const fullWidth = parsedGif.lsd.width;
+      const fullHeight = parsedGif.lsd.height;
+
+      // 合成用オフスクリーンキャンバス
+      const compCanvas = document.createElement('canvas');
+      compCanvas.width = fullWidth;
+      compCanvas.height = fullHeight;
+      const compCtx = compCanvas.getContext('2d');
+
+      // パッチ描画用一時キャンバス
+      const patchCanvas = document.createElement('canvas');
+      const patchCtx = patchCanvas.getContext('2d');
+
+      const extracted = [];
+      let previousImageData = null;
+
+      for (let i = 0; i < rawFrames.length; i++) {
+        const frame = rawFrames[i];
+        const { dims, patch, disposalType, delay } = frame;
+
+        // Disposal Type 3 (Restore to previous) のためのバックアップ
+        if (disposalType === 3) {
+          previousImageData = compCtx.getImageData(0, 0, fullWidth, fullHeight);
+        }
+
+        // フレームのパッチピクセルを描画
+        patchCanvas.width = dims.width;
+        patchCanvas.height = dims.height;
+        const patchImageData = patchCtx.createImageData(dims.width, dims.height);
+        patchImageData.data.set(patch);
+        patchCtx.putImageData(patchImageData, 0, 0);
+
+        // 合成キャンバスに配置
+        compCtx.drawImage(patchCanvas, dims.left, dims.top);
+
+        // 現在の合成結果独立スナップショットを保存
+        const frameCanvas = document.createElement('canvas');
+        frameCanvas.width = fullWidth;
+        frameCanvas.height = fullHeight;
+        frameCanvas.getContext('2d').drawImage(compCanvas, 0, 0);
+
+        // 編集用コピーも作成
+        const editedCanvas = document.createElement('canvas');
+        editedCanvas.width = fullWidth;
+        editedCanvas.height = fullHeight;
+        editedCanvas.getContext('2d').drawImage(frameCanvas, 0, 0);
+
+        extracted.push({
+          index: i,
+          canvas: frameCanvas,
+          editedCanvas: editedCanvas,
+          delay: delay && delay > 0 ? delay : 100, // デフォルト100ms
+          width: fullWidth,
+          height: fullHeight
+        });
+
+        // 次のフレームに向けたDisposal処理
+        if (disposalType === 2) {
+          // Restore to background (透明クリア)
+          compCtx.clearRect(dims.left, dims.top, dims.width, dims.height);
+        } else if (disposalType === 3 && previousImageData) {
+          // Restore to previous
+          compCtx.putImageData(previousImageData, 0, 0);
+        }
+      }
+
+      initializeWorkspaceWithFrames(extracted, extracted.length > 1);
+      showToast(`GIFから ${extracted.length} 枚のフレームを抽出しました！`, 'success');
+    }
+
+    /**
+     * 通常の静止画（PNG/JPEG/WebP）の読み込み
+     */
+    function loadSingleImageFile(file) {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.width;
+          canvas.height = img.height;
+          canvas.getContext('2d').drawImage(img, 0, 0);
+
+          const editedCanvas = document.createElement('canvas');
+          editedCanvas.width = img.width;
+          editedCanvas.height = img.height;
+          editedCanvas.getContext('2d').drawImage(img, 0, 0);
+
+          URL.revokeObjectURL(url);
+          initializeWorkspaceWithFrames([{
+            index: 0,
+            canvas: canvas,
+            editedCanvas: editedCanvas,
+            delay: 100,
+            width: img.width,
+            height: img.height
+          }], false);
+          showToast('画像を読み込みました', 'success');
+          resolve();
+        };
+        img.onerror = () => reject(new Error('画像のデコードに失敗しました'));
+        img.src = url;
+      });
+    }
+
+    /**
+     * ワンクリックで試せるアニメーションサンプルGIFフレーム群の生成
+     */
+    function generateSampleAnimationFrames() {
+      stopGifPlayer();
+      const width = 480;
+      const height = 320;
+      const totalFrames = 16;
+      const extracted = [];
+
+      for (let i = 0; i < totalFrames; i++) {
+        const progress = i / totalFrames;
+        const angle = progress * Math.PI * 2;
+
+        const c = document.createElement('canvas');
+        c.width = width;
+        c.height = height;
+        const ctx = c.getContext('2d');
+
+        // 背景グラデーション
+        const grad = ctx.createLinearGradient(0, 0, width, height);
+        grad.addColorStop(0, '#1e1b4b');
+        grad.addColorStop(1, '#311042');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
+
+        // グリッド線
+        ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+        ctx.lineWidth = 1;
+        for (let x = 0; x < width; x += 32) {
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
+        }
+        for (let y = 0; y < height; y += 32) {
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+        }
+
+        // 周回するネオンオーブ
+        for (let k = 0; k < 5; k++) {
+          const a = angle + (k * Math.PI * 2) / 5;
+          const ox = width / 2 + Math.cos(a) * 110;
+          const oy = height / 2 + Math.sin(a) * 65;
+          const radius = 18 + Math.sin(angle * 2 + k) * 6;
+
+          ctx.beginPath();
+          ctx.arc(ox, oy, radius, 0, Math.PI * 2);
+          ctx.fillStyle = `hsl(${(i * 22 + k * 60) % 360}, 85%, 60%)`;
+          ctx.shadowColor = ctx.fillStyle;
+          ctx.shadowBlur = 15;
+          ctx.fill();
+          ctx.shadowBlur = 0;
+        }
+
+        // 中央テキストバッジ
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
+        ctx.beginPath();
+        ctx.roundRect(width / 2 - 115, height / 2 - 26, 230, 52, 12);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(129, 140, 248, 0.5)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 18px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`SAMPLE FRAME #${String(i + 1).padStart(2, '0')}`, width / 2, height / 2);
+
+        const editedCopy = document.createElement('canvas');
+        editedCopy.width = width;
+        editedCopy.height = height;
+        editedCopy.getContext('2d').drawImage(c, 0, 0);
+
+        extracted.push({
+          index: i,
+          canvas: c,
+          editedCanvas: editedCopy,
+          delay: 80,
+          width,
+          height
+        });
+      }
+
+      initializeWorkspaceWithFrames(extracted, true);
+      showToast('サンプルアニメーションGIF（16コマ）を生成しました！', 'success');
+    }
+
+    // ==========================================
+    // 4. ワークスペース初期化 ＆ フレームリスト描画
+    // ==========================================
+    function initializeWorkspaceWithFrames(frames, isMultiFrame) {
+      state.frames = frames;
+      state.isGif = isMultiFrame;
+      state.currentFrameIndex = -1;
+
+      // UI表示切替
+      dom.welcomeScreen.classList.add('hidden');
+      dom.canvasWrapper.classList.remove('hidden');
+      dom.inspectorLock.classList.add('hidden');
+      dom.btnDownloadZip.disabled = false;
+      dom.btnReset.disabled = false;
+      dom.frameCountBadge.textContent = `${frames.length}枚`;
+
+      // GIFプレーヤー表示制御
+      if (isMultiFrame) {
+        dom.gifPlayerSection.classList.remove('hidden');
+        document.getElementById('frameScrubber').max = frames.length - 1;
+        startGifPlayer();
+      } else {
+        dom.gifPlayerSection.classList.add('hidden');
+      }
+
+      renderFrameList();
+      selectFrameForEditing(0);
+      fitCanvasToViewport();
+    }
+
+    function renderFrameList() {
+      dom.frameListContainer.innerHTML = '';
+
+      state.frames.forEach((frame, idx) => {
+        const card = document.createElement('div');
+        const isSelected = idx === state.currentFrameIndex;
+
+        card.className = `frame-card group relative shrink-0 w-28 lg:w-full rounded-xl border transition cursor-pointer overflow-hidden bg-studio-surface ${
+          isSelected ? 'border-indigo-500 ring-2 ring-indigo-500/40' : 'border-studio-border hover:border-gray-500'
+        }`;
+        card.dataset.index = idx;
+
+        // サムネイル画像URL生成
+        const thumbUrl = frame.editedCanvas.toDataURL('image/png');
+
+        card.innerHTML = `
+          <div class="aspect-video w-full checkerboard flex items-center justify-center overflow-hidden relative">
+            <img src="${thumbUrl}" alt="Frame ${idx + 1}" class="max-w-full max-h-full object-contain">
+            <span class="absolute top-1 left-1 bg-black/75 text-white text-[10px] font-mono px-1.5 py-0.5 rounded">
+              #${idx + 1}
+            </span>
+            <button data-dl-idx="${idx}" title="このフレームをPNG保存" class="dl-frame-btn absolute top-1 right-1 w-6 h-6 rounded bg-indigo-600/90 hover:bg-indigo-500 text-white text-[10px] opacity-0 group-hover:opacity-100 transition flex items-center justify-center shadow">
+              <i class="fa-solid fa-download"></i>
+            </button>
+          </div>
+          <div class="px-2 py-1 flex items-center justify-between text-[10px] text-studio-muted bg-studio-panel/90">
+            <span>${frame.delay}ms</span>
+            <span class="text-indigo-400 font-medium">${isSelected ? '編集中' : '選択'}</span>
+          </div>
+        `;
+
+        // カードクリックで編集画面にロード
+        card.addEventListener('click', (e) => {
+          if (e.target.closest('.dl-frame-btn')) {
+            e.stopPropagation();
+            downloadSingleFrameRaw(idx);
+            return;
+          }
+          selectFrameForEditing(idx);
+        });
+
+        dom.frameListContainer.appendChild(card);
+      });
+    }
+
+    function updateFrameThumbnail(idx) {
+      const card = dom.frameListContainer.querySelector(`.frame-card[data-index="${idx}"]`);
+      if (!card) return;
+      const img = card.querySelector('img');
+      if (img) {
+        img.src = state.frames[idx].editedCanvas.toDataURL('image/png');
+      }
+    }
+
+    // ==========================================
+    // 5. GIFプレビュープレーヤー制御
+    // ==========================================
+    function startGifPlayer() {
+      if (!state.isGif || state.frames.length <= 1) return;
+      state.isPlaying = true;
+      document.getElementById('btnPlayPause').innerHTML = '<i class="fa-solid fa-pause"></i>';
+      scheduleNextPlayerFrame();
+    }
+
+    function stopGifPlayer() {
+      state.isPlaying = false;
+      if (state.playerTimer) {
+        clearTimeout(state.playerTimer);
+        state.playerTimer = null;
+      }
+      const btn = document.getElementById('btnPlayPause');
+      if (btn) btn.innerHTML = '<i class="fa-solid fa-play"></i>';
+    }
+
+    function scheduleNextPlayerFrame() {
+      if (!state.isPlaying) return;
+      renderPlayerFrame(state.playerIndex);
+
+      const currentDelay = state.frames[state.playerIndex]?.delay || 100;
+      const adjustedDelay = Math.max(16, currentDelay / state.playbackSpeed);
+
+      state.playerTimer = setTimeout(() => {
+        state.playerIndex = (state.playerIndex + 1) % state.frames.length;
+        scheduleNextPlayerFrame();
+      }, adjustedDelay);
+    }
+
+    function renderPlayerFrame(idx) {
+      const frame = state.frames[idx];
+      if (!frame) return;
+
+      dom.previewCanvas.width = frame.width;
+      dom.previewCanvas.height = frame.height;
+      previewCtx.clearRect(0, 0, frame.width, frame.height);
+      previewCtx.drawImage(frame.editedCanvas, 0, 0);
+
+      document.getElementById('playerFrameIndicator').textContent = `${idx + 1} / ${state.frames.length}`;
+      document.getElementById('frameScrubber').value = idx;
+    }
+
+    // ==========================================
+    // 6. フレーム編集キャンバス ＆ フィルター・変形処理
+    // ==========================================
+    function selectFrameForEditing(idx) {
+      if (idx < 0 || idx >= state.frames.length) return;
+      cancelCropMode();
+
+      state.currentFrameIndex = idx;
+      const frame = state.frames[idx];
+
+      // キャンバスサイズ同期
+      dom.editorCanvas.width = frame.editedCanvas.width;
+      dom.editorCanvas.height = frame.editedCanvas.height;
+
+      // 履歴スタック初期化
+      state.history = [];
+      state.historyStep = -1;
+
+      // 情報ラベル更新
+      dom.activeFrameInfo.textContent = `フレーム #${idx + 1} (${frame.delay}ms)`;
+      dom.canvasResolution.textContent = `${frame.editedCanvas.width} × ${frame.editedCanvas.height} px`;
+
+      // 現在のフィルター設定を適用して描画
+      renderEditorCanvas();
+      pushHistoryState();
+
+      // サムネイルの選択枠更新
+      document.querySelectorAll('.frame-card').forEach((el, i) => {
+        if (i === idx) {
+          el.classList.add('border-indigo-500', 'ring-2', 'ring-indigo-500/40');
+          el.classList.remove('border-studio-border');
+          el.querySelector('span:last-child').textContent = '編集中';
+        } else {
+          el.classList.remove('border-indigo-500', 'ring-2', 'ring-indigo-500/40');
+          el.classList.add('border-studio-border');
+          el.querySelector('span:last-child').textContent = '選択';
+        }
+      });
+    }
+
+    /**
+     * 編集済みベースキャンバスにCSSフィルター文字列を合成してメインキャンバスに描画
+     */
+    function getFilterString() {
+      const f = state.filters;
+      return `brightness(${f.brightness}%) contrast(${f.contrast}%) saturate(${f.saturate}%) blur(${f.blur}px) sepia(${f.sepia}%) invert(${f.invert}%)`;
+    }
+
+    function renderEditorCanvas() {
+      const frame = state.frames[state.currentFrameIndex];
+      if (!frame) return;
+
+      const w = frame.editedCanvas.width;
+      const h = frame.editedCanvas.height;
+      dom.editorCanvas.width = w;
+      dom.editorCanvas.height = h;
+
+      editorCtx.save();
+      editorCtx.clearRect(0, 0, w, h);
+      editorCtx.filter = getFilterString();
+      editorCtx.drawImage(frame.editedCanvas, 0, 0);
+      editorCtx.restore();
+    }
+
+    /**
+     * Undo / Redo 履歴管理
+     */
+    function pushHistoryState() {
+      const frame = state.frames[state.currentFrameIndex];
+      if (!frame) return;
+
+      // 現在位置より先の履歴を切り捨て
+      if (state.historyStep < state.history.length - 1) {
+        state.history = state.history.slice(0, state.historyStep + 1);
+      }
+
+      // editedCanvasのスナップショットを保存
+      const snap = document.createElement('canvas');
+      snap.width = frame.editedCanvas.width;
+      snap.height = frame.editedCanvas.height;
+      snap.getContext('2d').drawImage(frame.editedCanvas, 0, 0);
+
+      state.history.push({
+        canvas: snap,
+        filters: { ...state.filters }
+      });
+
+      // 最大20ステップまで保持
+      if (state.history.length > 20) {
+        state.history.shift();
+      } else {
+        state.historyStep++;
+      }
+
+      updateHistoryButtons();
+      updateFrameThumbnail(state.currentFrameIndex);
+    }
+
+    function restoreHistoryStep(step) {
+      if (step < 0 || step >= state.history.length) return;
+      state.historyStep = step;
+      const item = state.history[step];
+      const frame = state.frames[state.currentFrameIndex];
+
+      frame.editedCanvas.width = item.canvas.width;
+      frame.editedCanvas.height = item.canvas.height;
+      frame.editedCanvas.getContext('2d').drawImage(item.canvas, 0, 0);
+
+      state.filters = { ...item.filters };
+      syncFilterSlidersUI();
+      renderEditorCanvas();
+      updateHistoryButtons();
+      updateFrameThumbnail(state.currentFrameIndex);
+      dom.canvasResolution.textContent = `${frame.editedCanvas.width} × ${frame.editedCanvas.height} px`;
+    }
+
+    function updateHistoryButtons() {
+      dom.btnUndo.disabled = state.historyStep <= 0;
+      dom.btnRedo.disabled = state.historyStep >= state.history.length - 1;
+    }
+
+    function syncFilterSlidersUI() {
+      const f = state.filters;
+      document.getElementById('slider-brightness').value = f.brightness;
+      document.getElementById('val-brightness').textContent = `${f.brightness}%`;
+      document.getElementById('slider-contrast').value = f.contrast;
+      document.getElementById('val-contrast').textContent = `${f.contrast}%`;
+      document.getElementById('slider-saturate').value = f.saturate;
+      document.getElementById('val-saturate').textContent = `${f.saturate}%`;
+      document.getElementById('slider-blur').value = f.blur;
+      document.getElementById('val-blur').textContent = `${f.blur}px`;
+      document.getElementById('slider-sepia').value = f.sepia;
+      document.getElementById('val-sepia').textContent = `${f.sepia}%`;
+      document.getElementById('slider-invert').value = f.invert;
+      document.getElementById('val-invert').textContent = `${f.invert}%`;
+    }
+
+    // ==========================================
+    // 7. 変形（回転・反転・トリミング）操作
+    // ==========================================
+    function applyTransformOperation(type) {
+      const frame = state.frames[state.currentFrameIndex];
+      if (!frame) return;
+
+      const src = frame.editedCanvas;
+      const temp = document.createElement('canvas');
+      const tCtx = temp.getContext('2d');
+
+      if (type === 'rotateLeft' || type === 'rotateRight') {
+        temp.width = src.height;
+        temp.height = src.width;
+        tCtx.translate(temp.width / 2, temp.height / 2);
+        tCtx.rotate((type === 'rotateRight' ? 90 : -90) * Math.PI / 180);
+        tCtx.drawImage(src, -src.width / 2, -src.height / 2);
+      } else if (type === 'flipH') {
+        temp.width = src.width;
+        temp.height = src.height;
+        tCtx.translate(temp.width, 0);
+        tCtx.scale(-1, 1);
+        tCtx.drawImage(src, 0, 0);
+      } else if (type === 'flipV') {
+        temp.width = src.width;
+        temp.height = src.height;
+        tCtx.translate(0, temp.height);
+        tCtx.scale(1, -1);
+        tCtx.drawImage(src, 0, 0);
+      }
+
+      frame.editedCanvas = temp;
+      dom.canvasResolution.textContent = `${temp.width} × ${temp.height} px`;
+      renderEditorCanvas();
+      pushHistoryState();
+      fitCanvasToViewport();
+    }
+
+    // トリミングUI制御
+    function startCropMode() {
+      const frame = state.frames[state.currentFrameIndex];
+      if (!frame) return;
+
+      state.isCropping = true;
+      dom.cropOverlay.classList.remove('hidden');
+      document.getElementById('cropControlsPanel').classList.remove('hidden');
+      document.getElementById('btnToggleCrop').classList.add('hidden');
+
+      const cw = dom.editorCanvas.clientWidth;
+      const ch = dom.editorCanvas.clientHeight;
+      state.cropRect = {
+        x: Math.round(cw * 0.15),
+        y: Math.round(ch * 0.15),
+        w: Math.round(cw * 0.7),
+        h: Math.round(ch * 0.7)
+      };
+      updateCropBoxDOM();
+    }
+
+    function cancelCropMode() {
+      state.isCropping = false;
+      dom.cropOverlay.classList.add('hidden');
+      document.getElementById('cropControlsPanel').classList.add('hidden');
+      document.getElementById('btnToggleCrop').classList.remove('hidden');
+    }
+
+    function updateCropBoxDOM() {
+      const r = state.cropRect;
+      dom.cropBox.style.left = `${r.x}px`;
+      dom.cropBox.style.top = `${r.y}px`;
+      dom.cropBox.style.width = `${r.w}px`;
+      dom.cropBox.style.height = `${r.h}px`;
+    }
+
+    function executeCrop() {
+      const frame = state.frames[state.currentFrameIndex];
+      if (!frame || !state.isCropping) return;
+
+      const scaleX = dom.editorCanvas.width / dom.editorCanvas.clientWidth;
+      const scaleY = dom.editorCanvas.height / dom.editorCanvas.clientHeight;
+
+      const sx = Math.max(0, Math.round(state.cropRect.x * scaleX));
+      const sy = Math.max(0, Math.round(state.cropRect.y * scaleY));
+      const sw = Math.max(10, Math.round(state.cropRect.w * scaleX));
+      const sh = Math.max(10, Math.round(state.cropRect.h * scaleY));
+
+      const cropped = document.createElement('canvas');
+      cropped.width = sw;
+      cropped.height = sh;
+      cropped.getContext('2d').drawImage(frame.editedCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+
+      frame.editedCanvas = cropped;
+      cancelCropMode();
+      dom.canvasResolution.textContent = `${sw} × ${sh} px`;
+      renderEditorCanvas();
+      pushHistoryState();
+      fitCanvasToViewport();
+      showToast(`画像を ${sw}×${sh}px に切り抜きました`, 'success');
+    }
+
+    // ==========================================
+    // 8. フリーハンド描画 ＆ テキストスタンプ
+    // ==========================================
+    function getCanvasCoordinates(e) {
+      const rect = dom.editorCanvas.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      const scaleX = dom.editorCanvas.width / rect.width;
+      const scaleY = dom.editorCanvas.height / rect.height;
+      return {
+        x: (clientX - rect.left) * scaleX,
+        y: (clientY - rect.top) * scaleY
+      };
+    }
+
+    function handleDrawStart(e) {
+      if (!state.brushEnabled || state.isCropping || state.currentFrameIndex < 0) return;
+      e.preventDefault();
+      state.isDrawing = true;
+      const pos = getCanvasCoordinates(e);
+      state.lastX = pos.x;
+      state.lastY = pos.y;
+    }
+
+    function handleDrawMove(e) {
+      if (!state.isDrawing) return;
+      e.preventDefault();
+      const pos = getCanvasCoordinates(e);
+      const frame = state.frames[state.currentFrameIndex];
+      const ctx = frame.editedCanvas.getContext('2d');
+
+      ctx.save();
+      ctx.strokeStyle = document.getElementById('brushColor').value;
+      ctx.lineWidth = parseInt(document.getElementById('brushSize').value, 10);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(state.lastX, state.lastY);
+      ctx.lineTo(pos.x, pos.y);
+      ctx.stroke();
+      ctx.restore();
+
+      state.lastX = pos.x;
+      state.lastY = pos.y;
+      renderEditorCanvas();
+    }
+
+    function handleDrawEnd() {
+      if (!state.isDrawing) return;
+      state.isDrawing = false;
+      pushHistoryState();
+    }
+
+    function stampTextOnFrame() {
+      const frame = state.frames[state.currentFrameIndex];
+      if (!frame) return;
+
+      const text = document.getElementById('textInputContent').value.trim();
+      if (!text) {
+        showToast('テキストを入力してください', 'error');
+        return;
+      }
+
+      const color = document.getElementById('textColor').value;
+      const strokeColor = document.getElementById('textStrokeColor').value;
+      const fontSize = parseInt(document.getElementById('textSize').value, 10);
+      const posXPercent = parseInt(document.getElementById('textPosX').value, 10) / 100;
+      const posYPercent = parseInt(document.getElementById('textPosY').value, 10) / 100;
+
+      const ctx = frame.editedCanvas.getContext('2d');
+      const x = frame.editedCanvas.width * posXPercent;
+      const y = frame.editedCanvas.height * posYPercent;
+
+      ctx.save();
+      ctx.font = `bold ${fontSize}px "Noto Sans JP", "Inter", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.14));
+      ctx.strokeStyle = strokeColor;
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, y);
+      ctx.restore();
+
+      renderEditorCanvas();
+      pushHistoryState();
+      showToast('テキストを配置しました', 'success');
+    }
+
+    // ==========================================
+    // 9. 書き出し機能 (単体PNG/JPEG/WebP, 一括ZIP, GIF再エンコード)
+    // ==========================================
+    function triggerDownload(url, filename) {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+
+    function downloadSingleFrameRaw(idx) {
+      const frame = state.frames[idx];
+      if (!frame) return;
+      const url = frame.editedCanvas.toDataURL('image/png');
+      triggerDownload(url, `frame_${String(idx + 1).padStart(3, '0')}.png`);
+      showToast(`フレーム #${idx + 1} をPNG保存しました`, 'success');
+    }
+
+    function exportCurrentEditedFrame() {
+      if (state.currentFrameIndex < 0) return;
+      const format = document.getElementById('exportFormat').value;
+      const quality = parseInt(document.getElementById('exportQuality').value, 10) / 100;
+      const ext = format.split('/')[1];
+
+      // 現在のフィルター適用済みeditorCanvasから書き出し
+      const dataUrl = dom.editorCanvas.toDataURL(format, quality);
+      const filename = `edited_frame_${String(state.currentFrameIndex + 1).padStart(3, '0')}.${ext}`;
+      triggerDownload(dataUrl, filename);
+      showToast(`${ext.toUpperCase()}形式で画像を保存しました`, 'success');
+    }
+
+    async function exportAllFramesAsZip() {
+      if (state.frames.length === 0) return;
+      setLoading(true, 'ZIPアーカイブを作成中...', `全 ${state.frames.length} フレームを圧縮しています`);
+
+      try {
+        const zip = new JSZip();
+        const folder = zip.folder('extracted_frames');
+
+        for (let i = 0; i < state.frames.length; i++) {
+          const frame = state.frames[i];
+          const dataUrl = frame.editedCanvas.toDataURL('image/png');
+          const base64Data = dataUrl.split(',')[1];
+          folder.file(`frame_${String(i + 1).padStart(3, '0')}.png`, base64Data, { base64: true });
+        }
+
+        const blob = await zip.generateAsync({ type: 'blob' });
+        const url = URL.createObjectURL(blob);
+        triggerDownload(url, 'gif_extracted_frames.zip');
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showToast('全フレームのZIPダウンロードを開始しました', 'success');
+      } catch (err) {
+        console.error(err);
+        showToast('ZIP生成中にエラーが発生しました', 'error');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    /**
+     * gif.js を使用して全フレームに現在のフィルターを適用し、アニメーションGIFとして再書き出し
+     * CORS制限を避けるため、WorkerスクリプトをBlob URLとして動的ロードします
+     */
+    async function exportReencodedGif() {
+      if (state.frames.length === 0) return;
+      setLoading(true, 'アニメーションGIFを生成中...', '全フレームのエンコードを実行しています');
+
+      try {
+        // gif.worker.js をフェッチして同一オリジンBlob化（クロスオリジンWorkerエラー回避）
+        const workerResp = await fetch('https://cdnjs.cloudflare.com/ajax/libs/gif.js/0.2.0/gif.worker.js');
+        const workerCode = await workerResp.text();
+        const workerBlob = new Blob([workerCode], { type: 'application/javascript' });
+        const workerUrl = URL.createObjectURL(workerBlob);
+
+        const firstFrame = state.frames[0].editedCanvas;
+        const gif = new GIF({
+          workers: 2,
+          quality: 10,
+          width: firstFrame.width,
+          height: firstFrame.height,
+          workerScript: workerUrl
+        });
+
+        const filterStr = getFilterString();
+        const tempCanvas = document.createElement('canvas');
+        tempCanvas.width = firstFrame.width;
+        tempCanvas.height = firstFrame.height;
+        const tCtx = tempCanvas.getContext('2d');
+
+        for (let i = 0; i < state.frames.length; i++) {
+          const f = state.frames[i];
+          tCtx.save();
+          tCtx.clearRect(0, 0, tempCanvas.width, tempCanvas.height);
+          tCtx.filter = filterStr;
+          tCtx.drawImage(f.editedCanvas, 0, 0, tempCanvas.width, tempCanvas.height);
+          tCtx.restore();
+
+          gif.addFrame(tCtx, { copy: true, delay: f.delay || 100 });
+        }
+
+        gif.on('finished', (blob) => {
+          URL.revokeObjectURL(workerUrl);
+          setLoading(false);
+          const url = URL.createObjectURL(blob);
+          triggerDownload(url, 'edited_animation.gif');
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+          showToast('編集済みGIFアニメーションを書き出しました！', 'success');
+        });
+
+        gif.render();
+      } catch (err) {
+        console.error(err);
+        setLoading(false);
+        showToast('GIFエンコード中にエラーが発生しました', 'error');
+      }
+    }
+
+    // ==========================================
+    // 10. ズーム ＆ ビューポート調整
+    // ==========================================
+    function setZoom(newZoom) {
+      state.zoom = Math.max(0.2, Math.min(4.0, newZoom));
+      dom.canvasWrapper.style.transform = `scale(${state.zoom})`;
+      dom.zoomLevelText.textContent = `${Math.round(state.zoom * 100)}%`;
+    }
+
+    function fitCanvasToViewport() {
+      const viewport = document.getElementById('canvasViewport');
+      if (!dom.editorCanvas.width || !dom.editorCanvas.height) return;
+
+      const availW = viewport.clientWidth - 48;
+      const availH = viewport.clientHeight - 48;
+      const scaleW = availW / dom.editorCanvas.width;
+      const scaleH = availH / dom.editorCanvas.height;
+      const fitScale = Math.min(1.0, scaleW, scaleH);
+      setZoom(Math.max(0.25, Number(fitScale.toFixed(2))));
+    }
+
+    // ==========================================
+    // 11. イベントリスナーのセットアップ
+    // ==========================================
+    function initEventListeners() {
+      // ファイル選択
+      dom.fileInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) {
+          handleFileUpload(e.target.files[0]);
+          e.target.value = '';
+        }
+      });
+
+      // ドラッグ＆ドロップ
+      window.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dom.dragOverlay.classList.remove('hidden');
+        dom.dragOverlay.classList.add('flex');
+      });
+      window.addEventListener('dragleave', (e) => {
+        if (e.relatedTarget === null) {
+          dom.dragOverlay.classList.add('hidden');
+          dom.dragOverlay.classList.remove('flex');
+        }
+      });
+      window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dom.dragOverlay.classList.add('hidden');
+        dom.dragOverlay.classList.remove('flex');
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+          handleFileUpload(e.dataTransfer.files[0]);
+        }
+      });
+
+      // サンプルGIF生成ボタン
+      document.getElementById('btnGenerateSample').addEventListener('click', generateSampleAnimationFrames);
+      document.getElementById('btnWelcomeSample').addEventListener('click', generateSampleAnimationFrames);
+
+      // GIFプレーヤー操作
+      document.getElementById('btnPlayPause').addEventListener('click', () => {
+        if (state.isPlaying) stopGifPlayer();
+        else startGifPlayer();
+      });
+      document.getElementById('btnPrevFrame').addEventListener('click', () => {
+        stopGifPlayer();
+        state.playerIndex = (state.playerIndex - 1 + state.frames.length) % state.frames.length;
+        renderPlayerFrame(state.playerIndex);
+      });
+      document.getElementById('btnNextFrame').addEventListener('click', () => {
+        stopGifPlayer();
+        state.playerIndex = (state.playerIndex + 1) % state.frames.length;
+        renderPlayerFrame(state.playerIndex);
+      });
+      document.getElementById('playbackSpeed').addEventListener('change', (e) => {
+        state.playbackSpeed = parseFloat(e.target.value);
+      });
+      document.getElementById('frameScrubber').addEventListener('input', (e) => {
+        stopGifPlayer();
+        state.playerIndex = parseInt(e.target.value, 10);
+        renderPlayerFrame(state.playerIndex);
+      });
+
+      // インスペクタータブ切り替え
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.tab-btn').forEach(b => {
+            b.classList.remove('text-indigo-400', 'border-indigo-500');
+            b.classList.add('text-studio-muted', 'border-transparent');
+          });
+          btn.classList.add('text-indigo-400', 'border-indigo-500');
+          btn.classList.remove('text-studio-muted', 'border-transparent');
+
+          const target = btn.dataset.tab;
+          document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
+          document.getElementById(`tab-${target}`).classList.remove('hidden');
+        });
+      });
+
+      // プリセットフィルターボタン
+      const presets = {
+        none: { brightness: 100, contrast: 100, saturate: 100, blur: 0, sepia: 0, invert: 0 },
+        vivid: { brightness: 108, contrast: 125, saturate: 145, blur: 0, sepia: 0, invert: 0 },
+        retro: { brightness: 105, contrast: 95, saturate: 80, blur: 0, sepia: 45, invert: 0 },
+        noir: { brightness: 105, contrast: 135, saturate: 0, blur: 0, sepia: 0, invert: 0 },
+        warm: { brightness: 104, contrast: 105, saturate: 115, blur: 0, sepia: 25, invert: 0 },
+        cool: { brightness: 102, contrast: 110, saturate: 90, blur: 0, sepia: 0, invert: 0 }
+      };
+
+      document.querySelectorAll('.preset-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const p = presets[btn.dataset.preset];
+          if (!p) return;
+          state.filters = { ...p };
+          syncFilterSlidersUI();
+          renderEditorCanvas();
+          pushHistoryState();
+
+          document.querySelectorAll('.preset-btn').forEach(b => {
+            b.classList.remove('bg-indigo-600/20', 'border-indigo-500', 'text-indigo-300');
+            b.classList.add('bg-studio-surface', 'border-studio-border', 'text-studio-text');
+          });
+          btn.classList.add('bg-indigo-600/20', 'border-indigo-500', 'text-indigo-300');
+          btn.classList.remove('bg-studio-surface', 'border-studio-border', 'text-studio-text');
+        });
+      });
+
+      // フィルタースライダー連動
+      document.querySelectorAll('.filter-slider').forEach(slider => {
+        slider.addEventListener('input', (e) => {
+          const key = e.target.id.replace('slider-', '');
+          const val = parseFloat(e.target.value);
+          state.filters[key] = val;
+          const unit = key === 'blur' ? 'px' : '%';
+          document.getElementById(`val-${key}`).textContent = `${val}${unit}`;
+          renderEditorCanvas();
+        });
+        slider.addEventListener('change', () => {
+          pushHistoryState();
+        });
+      });
+
+      document.getElementById('btnResetFilters').addEventListener('click', () => {
+        state.filters = { ...presets.none };
+        syncFilterSlidersUI();
+        renderEditorCanvas();
+        pushHistoryState();
+      });
+
+      // 変形ボタン
+      document.getElementById('btnRotateLeft').addEventListener('click', () => applyTransformOperation('rotateLeft'));
+      document.getElementById('btnRotateRight').addEventListener('click', () => applyTransformOperation('rotateRight'));
+      document.getElementById('btnFlipH').addEventListener('click', () => applyTransformOperation('flipH'));
+      document.getElementById('btnFlipV').addEventListener('click', () => applyTransformOperation('flipV'));
+
+      // クロップ操作
+      document.getElementById('btnToggleCrop').addEventListener('click', startCropMode);
+      document.getElementById('btnCancelCrop').addEventListener('click', cancelCropMode);
+      document.getElementById('btnApplyCrop').addEventListener('click', executeCrop);
+
+      document.querySelectorAll('.aspect-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.aspect-btn').forEach(b => {
+            b.classList.remove('bg-indigo-600', 'text-white');
+            b.classList.add('bg-studio-bg', 'text-studio-text');
+          });
+          btn.classList.add('bg-indigo-600', 'text-white');
+          btn.classList.remove('bg-studio-bg', 'text-studio-text');
+
+          const asp = btn.dataset.aspect;
+          state.cropAspect = asp === 'free' ? null : parseFloat(asp);
+          if (state.cropAspect) {
+            state.cropRect.h = Math.round(state.cropRect.w / state.cropAspect);
+            updateCropBoxDOM();
+          }
+        });
+      });
+
+      // クロップボックスのドラッグ＆リサイズ
+      let cropDragMode = null;
+      let cropStartMouse = { x: 0, y: 0 };
+      let cropStartRect = null;
+
+      dom.cropBox.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        cropDragMode = e.target.dataset.handle || 'move';
+        cropStartMouse = { x: e.clientX, y: e.clientY };
+        cropStartRect = { ...state.cropRect };
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!cropDragMode || !state.isCropping) return;
+        const dx = (e.clientX - cropStartMouse.x) / state.zoom;
+        const dy = (e.clientY - cropStartMouse.y) / state.zoom;
+        const maxW = dom.editorCanvas.clientWidth;
+        const maxH = dom.editorCanvas.clientHeight;
+
+        if (cropDragMode === 'move') {
+          state.cropRect.x = Math.max(0, Math.min(maxW - cropStartRect.w, cropStartRect.x + dx));
+          state.cropRect.y = Math.max(0, Math.min(maxH - cropStartRect.h, cropStartRect.y + dy));
+        } else if (cropDragMode === 'se') {
+          let newW = Math.max(20, Math.min(maxW - cropStartRect.x, cropStartRect.w + dx));
+          let newH = state.cropAspect ? newW / state.cropAspect : Math.max(20, Math.min(maxH - cropStartRect.y, cropStartRect.h + dy));
+          state.cropRect.w = newW;
+          state.cropRect.h = newH;
+        }
+        updateCropBoxDOM();
+      });
+
+      window.addEventListener('mouseup', () => {
+        cropDragMode = null;
+      });
+
+      // 描画・テキスト切り替え
+      document.getElementById('modeBrushBtn').addEventListener('click', () => {
+        document.getElementById('modeBrushBtn').classList.add('bg-indigo-600', 'text-white');
+        document.getElementById('modeBrushBtn').classList.remove('text-studio-muted');
+        document.getElementById('modeTextBtn').classList.remove('bg-indigo-600', 'text-white');
+        document.getElementById('modeTextBtn').classList.add('text-studio-muted');
+        document.getElementById('brushSettingsPanel').classList.remove('hidden');
+        document.getElementById('textSettingsPanel').classList.add('hidden');
+      });
+
+      document.getElementById('modeTextBtn').addEventListener('click', () => {
+        document.getElementById('modeTextBtn').classList.add('bg-indigo-600', 'text-white');
+        document.getElementById('modeTextBtn').classList.remove('text-studio-muted');
+        document.getElementById('modeBrushBtn').classList.remove('bg-indigo-600', 'text-white');
+        document.getElementById('modeBrushBtn').classList.add('text-studio-muted');
+        document.getElementById('textSettingsPanel').classList.remove('hidden');
+        document.getElementById('brushSettingsPanel').classList.add('hidden');
+        state.brushEnabled = false;
+        document.getElementById('chkEnableBrush').checked = false;
+      });
+
+      document.getElementById('chkEnableBrush').addEventListener('change', (e) => {
+        state.brushEnabled = e.target.checked;
+        if (state.brushEnabled) {
+          showToast('キャンバス上をドラッグして描画できます', 'info');
+        }
+      });
+
+      document.querySelectorAll('.quick-color').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.getElementById('brushColor').value = btn.dataset.color;
+          document.getElementById('chkEnableBrush').checked = true;
+          state.brushEnabled = true;
+        });
+      });
+
+      document.getElementById('brushSize').addEventListener('input', (e) => {
+        document.getElementById('val-brushSize').textContent = `${e.target.value}px`;
+      });
+
+      document.getElementById('textSize').addEventListener('input', (e) => {
+        document.getElementById('val-textSize').textContent = `${e.target.value}px`;
+      });
+
+      document.getElementById('btnStampText').addEventListener('click', stampTextOnFrame);
+
+      // キャンバス描画イベント（マウス＆タッチ両対応）
+      dom.editorCanvas.addEventListener('mousedown', handleDrawStart);
+      dom.editorCanvas.addEventListener('mousemove', handleDrawMove);
+      window.addEventListener('mouseup', handleDrawEnd);
+
+      dom.editorCanvas.addEventListener('touchstart', handleDrawStart, { passive: false });
+      dom.editorCanvas.addEventListener('touchmove', handleDrawMove, { passive: false });
+      window.addEventListener('touchend', handleDrawEnd);
+
+      // Undo / Redo / Reset
+      dom.btnUndo.addEventListener('click', () => restoreHistoryStep(state.historyStep - 1));
+      dom.btnRedo.addEventListener('click', () => restoreHistoryStep(state.historyStep + 1));
+      dom.btnReset.addEventListener('click', () => {
+        const frame = state.frames[state.currentFrameIndex];
+        if (!frame) return;
+        frame.editedCanvas.width = frame.canvas.width;
+        frame.editedCanvas.height = frame.canvas.height;
+        frame.editedCanvas.getContext('2d').drawImage(frame.canvas, 0, 0);
+        state.filters = { ...presets.none };
+        syncFilterSlidersUI();
+        renderEditorCanvas();
+        pushHistoryState();
+        showToast('このフレームを初期状態に戻しました', 'info');
+      });
+
+      // キーボードショートカット (Ctrl+Z / Ctrl+Y)
+      window.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+          if (e.shiftKey) restoreHistoryStep(state.historyStep + 1);
+          else restoreHistoryStep(state.historyStep - 1);
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+          restoreHistoryStep(state.historyStep + 1);
+        }
+      });
+
+      // ズーム操作
+      document.getElementById('btnZoomIn').addEventListener('click', () => setZoom(state.zoom + 0.15));
+      document.getElementById('btnZoomOut').addEventListener('click', () => setZoom(state.zoom - 0.15));
+      document.getElementById('btnZoomFit').addEventListener('click', fitCanvasToViewport);
+
+      // 書き出し関連イベント
+      document.getElementById('exportFormat').addEventListener('change', (e) => {
+        const qContainer = document.getElementById('qualitySliderContainer');
+        if (e.target.value === 'image/png') qContainer.classList.add('hidden');
+        else qContainer.classList.remove('hidden');
+      });
+      document.getElementById('exportQuality').addEventListener('input', (e) => {
+        document.getElementById('val-exportQuality').textContent = `${e.target.value}%`;
+      });
+
+      document.getElementById('btnExportSingle').addEventListener('click', exportCurrentEditedFrame);
+      dom.btnDownloadZip.addEventListener('click', exportAllFramesAsZip);
+      document.getElementById('btnExportGif').addEventListener('click', exportReencodedGif);
+    }
+
+    // アプリ初期化
+    window.addEventListener('DOMContentLoaded', initEventListeners);
+  </script>
+</body>
+</html>
